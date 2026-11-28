@@ -1,4 +1,4 @@
-const CACHE = "savings-v1";
+const CACHE = "savings-v2";
 const SHELL = ["./", "index.html", "manifest.json", "icon-192.png", "icon-512.png", "apple-touch-icon.png"];
 
 self.addEventListener("install", e => {

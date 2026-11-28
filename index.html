@@ -37,7 +37,9 @@ h2{font-size:17px;font-weight:600;margin:0}
 .btn.sm{height:36px;padding:0 12px;font-size:14px}
 button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid var(--teal2);outline-offset:2px}
 ul{list-style:none;margin:0;padding:0}
-.row{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--rule);cursor:pointer}
+.row{display:grid;grid-template-columns:32px 44px minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px 0;border-bottom:1px solid var(--rule);cursor:pointer}
+.inc{width:44px;height:44px;margin:0 -6px;display:grid;place-items:center;cursor:pointer}.inc input{width:24px;height:24px;margin:0;accent-color:var(--teal2);cursor:pointer}
+.row.off .chip,.row.off .name,.row.off .sub,.row.off .amt{opacity:.4}.row.off .amt{text-decoration:line-through}
 .chip{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;font-size:12px;font-weight:600;background:var(--card);color:var(--teal2)}
 .name{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sub{font-size:13px;color:var(--mute);white-space:nowrap}
@@ -70,7 +72,7 @@ form label{display:grid;gap:6px;font-size:14px;color:var(--mute)}
 <main class="wrap">
   <h1>My savings</h1>
   <section class="hero" aria-live="polite">
-    <div class="lbl">Total savings</div>
+    <div class="lbl" id="lbl">Total savings</div>
     <div class="total" id="total">0</div>
     <div class="seg" role="group" aria-label="Show total in">
       <button data-cur="EGP">EGP</button><button data-cur="AED">AED</button><button data-cur="USD">USD</button>
@@ -152,12 +154,15 @@ function render(){
   const v=state.view;
   document.querySelectorAll(".seg button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.cur===v));
   const per={EGP:0,AED:0,USD:0};
-  state.items.forEach(i=>per[i.cur]+=conv(i.amt,i.cur,v));
+  state.items.forEach(i=>{if(!i.off)per[i.cur]+=conv(i.amt,i.cur,v)});
+  const nOn=state.items.filter(i=>!i.off).length;
+  $("lbl").textContent=nOn<state.items.length?`Total savings · ${nOn} of ${state.items.length} included`:"Total savings";
   const tot=per.EGP+per.AED+per.USD;
   $("total").innerHTML=esc(fmt(tot,v))+"<small>"+v+"</small>";
   $("bar").innerHTML=tot?CURS.map(c=>`<i style="width:${per[c]/tot*100}%;background:${COL[c]}"></i>`).join(""):"";
   $("legend").innerHTML=tot?CURS.filter(c=>per[c]>0).map(c=>`<span style="--c:${COL[c]}">${c} ${Math.round(per[c]/tot*100)}%</span>`).join(""):"<span style='--c:transparent'>Add your first savings below</span>";
-  $("list").innerHTML=state.items.length?state.items.map(i=>`<li class="row" data-id="${esc(i.id)}" tabindex="0" role="button">
+  $("list").innerHTML=state.items.length?state.items.map(i=>`<li class="row${i.off?" off":""}" data-id="${esc(i.id)}" tabindex="0" role="button">
+    <label class="inc"><input type="checkbox" class="incb" ${i.off?"":"checked"} aria-label="Include ${esc(i.name)} in total"></label>
     <div class="chip">${esc(i.cur)}</div>
     <div><div class="name">${esc(i.name||"Savings")}</div>${i.cur!==v?`<div class="sub">≈ ${esc(fmt(conv(i.amt,i.cur,v),v))} ${v}</div>`:""}</div>
     <div class="amt">${esc(fmt(i.amt,i.cur))}</div></li>`).join("")
@@ -193,8 +198,10 @@ function toast(m,undo){$("tmsg").textContent=m;$("undo").style.display=undo?"":"
 
 document.querySelector(".seg").addEventListener("click",e=>{const c=e.target.dataset.cur;if(c){state.view=c;save();render()}});
 $("add").onclick=()=>openDlg(null);
-$("list").addEventListener("click",e=>{const r=e.target.closest(".row");if(r)openDlg(r.dataset.id)});
-$("list").addEventListener("keydown",e=>{const r=e.target.closest(".row");if(r&&(e.key==="Enter"||e.key===" ")){e.preventDefault();openDlg(r.dataset.id)}});
+$("list").addEventListener("click",e=>{const r=e.target.closest(".row");if(!r)return;
+  if(e.target.closest(".inc")){if(e.target.classList.contains("incb")){const it=state.items.find(i=>i.id===r.dataset.id);it.off=!e.target.checked;save();render()}return}
+  openDlg(r.dataset.id)});
+$("list").addEventListener("keydown",e=>{if(e.target.classList.contains("incb"))return;const r=e.target.closest(".row");if(r&&(e.key==="Enter"||e.key===" ")){e.preventDefault();openDlg(r.dataset.id)}});
 $("fCancel").onclick=()=>$("dlg").close();
 $("frm").addEventListener("submit",e=>{
   e.preventDefault();
@@ -224,7 +231,7 @@ $("rCancel").onclick=()=>$("rdlg").close();
 $("rfrm").addEventListener("submit",e=>{
   e.preventDefault();
   try{const s=JSON.parse($("rText").value);if(!Array.isArray(s.items))throw 0;
-    state.items=s.items.filter(i=>CURS.includes(i.cur)&&+i.amt>=0).map(i=>({id:String(i.id||Math.random().toString(36).slice(2)),name:String(i.name||"Savings").slice(0,40),cur:i.cur,amt:+i.amt}));
+    state.items=s.items.filter(i=>CURS.includes(i.cur)&&+i.amt>=0).map(i=>({id:String(i.id||Math.random().toString(36).slice(2)),name:String(i.name||"Savings").slice(0,40),cur:i.cur,amt:+i.amt,off:!!i.off}));
     save();render();$("rdlg").close();toast("Backup restored")}
   catch(err){toast("That doesn't look like a valid backup")}
 });
