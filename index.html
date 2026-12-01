@@ -14,6 +14,7 @@
 <style>
 :root{color-scheme:light dark;--bg:#ffffff;--ink:#14161a;--mute:#5d646b;--rule:#e3e6e8;--teal:#0b5d63;--teal2:#7fb2b5;--card:#f4f7f7;--red:#b3261e}
 @media (prefers-color-scheme:dark){:root{--bg:#0d1416;--ink:#e8eeee;--mute:#9aa7a8;--rule:#223033;--teal:#0e6a71;--teal2:#4fb3b8;--card:#131d20;--red:#f2a19b}}
+[hidden]{display:none!important}
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Inter,sans-serif;overflow-x:clip}
 .wrap{max-width:560px;margin:0 auto;padding:calc(env(safe-area-inset-top) + 20px) max(5vw,16px) calc(env(safe-area-inset-bottom) + 40px)}
@@ -41,6 +42,7 @@ ul{list-style:none;margin:0;padding:0}
 .inc{width:44px;height:44px;margin:0 -6px;display:grid;place-items:center;cursor:pointer}.inc input{width:24px;height:24px;margin:0;accent-color:var(--teal2);cursor:pointer}
 .row.off .chip,.row.off .name,.row.off .sub,.row.off .amt{opacity:.4}.row.off .amt{text-decoration:line-through}
 .chip{width:44px;height:44px;border-radius:12px;display:grid;place-items:center;font-size:12px;font-weight:600;background:var(--card);color:var(--teal2)}
+.chip.gold{background:#f08a3c22;color:#f08a3c}
 .name{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sub{font-size:13px;color:var(--mute);white-space:nowrap}
 .amt{text-align:right;font:400 18px Georgia,serif;white-space:nowrap}
@@ -85,6 +87,17 @@ form label{display:grid;gap:6px;font-size:14px;color:var(--mute)}
   <ul id="list"></ul>
 
   <section class="sec">
+    <div class="head"><h2>Gold price in Egypt</h2></div>
+    <label class="switch"><input type="checkbox" id="glive"> Use live price (world gold price × EGP rate)</label>
+    <div class="rates">
+      <label for="g21">21K per gram (EGP)<input id="g21" type="number" inputmode="decimal" step="any" min="0"></label>
+      <label for="g24">24K per gram (EGP)<input id="g24" type="number" disabled></label>
+      <label for="g18">18K per gram (EGP)<input id="g18" type="number" disabled></label>
+    </div>
+    <p class="note" id="gnote"></p>
+  </section>
+
+  <section class="sec">
     <div class="head"><h2>Exchange rates</h2><button class="btn ghost sm" id="refresh">↻ Refresh</button></div>
     <label class="switch"><input type="checkbox" id="live"> Use live rates</label>
     <div class="rates">
@@ -106,8 +119,9 @@ form label{display:grid;gap:6px;font-size:14px;color:var(--mute)}
   <form id="frm">
     <h2 id="dt">Add savings</h2>
     <label>Name<input id="fName" placeholder="e.g. Bank account, Cash at home" maxlength="40"></label>
-    <label>Currency<select id="fCur"><option>EGP</option><option>AED</option><option>USD</option></select></label>
-    <label>Amount<input id="fAmt" type="number" inputmode="decimal" step="any" min="0" required></label>
+    <label>Type<select id="fCur"><option value="EGP">EGP</option><option value="AED">AED</option><option value="USD">USD</option><option value="GOLD">Gold (grams)</option></select></label>
+    <label id="fKwrap" hidden>Karat<select id="fK"><option value="21">21K</option><option value="24">24K</option><option value="18">18K</option></select></label>
+    <label><span id="fAmtL">Amount</span><input id="fAmt" type="number" inputmode="decimal" step="any" min="0" required></label>
     <div class="acts">
       <button type="button" class="btn danger sp" id="fDel">Delete</button>
       <button type="button" class="btn ghost" id="fCancel">Cancel</button>
@@ -132,7 +146,8 @@ form label{display:grid;gap:6px;font-size:14px;color:var(--mute)}
 
 <script>
 {
-const CURS=["EGP","AED","USD"], COL={EGP:"#ffffff",AED:"#7fd3d7",USD:"#ffd37a"};
+const CURS=["EGP","AED","USD","GOLD"], COL={EGP:"#ffffff",AED:"#7fd3d7",USD:"#ffd37a",GOLD:"#f08a3c"}, KS=[24,21,18], OZ=31.1035;
+const GOLDSRC=["https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.json","https://latest.currency-api.pages.dev/v1/currencies/usd.json"];
 const KEY="savings-app-v1";
 const SOURCES=[
   async()=>{const r=await fetch("https://open.er-api.com/v6/latest/USD",{cache:"no-store"});const j=await r.json();
@@ -140,33 +155,47 @@ const SOURCES=[
   async()=>{const r=await fetch("https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.json",{cache:"no-store"});const j=await r.json();
     return{AED:j.usd.aed,EGP:j.usd.egp,at:Date.parse(j.date)}}
 ];
-let state={items:[],rates:{USD:1,AED:3.6725,EGP:50},view:"EGP",live:true,ratesAt:0};
+let state={items:[],rates:{USD:1,AED:3.6725,EGP:50},view:"EGP",live:true,ratesAt:0,gold:{live:true,oz:0,at:0,p21:0}};
+let goldErr=false;
 let editId=null,lastDeleted=null,tTimer=null,fetchErr=false;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const fmt=(n,c)=>new Intl.NumberFormat("en-US",{maximumFractionDigits:c==="EGP"?0:2}).format(n);
 const conv=(a,f,t)=>a/state.rates[f]*state.rates[t];
+const g=()=>state.gold;
+function p21(){return g().live?(g().oz?g().oz/OZ*21/24*state.rates.EGP:0):(g().p21||0)}
+const gp=k=>p21()*k/21;
+const val=(i,v)=>i.cur==="GOLD"?conv(i.amt*gp(i.k||21),"EGP",v):conv(i.amt,i.cur,v);
 
-function load(){try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&Array.isArray(s.items))state=Object.assign(state,s)}catch(e){}}
+function load(){try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&Array.isArray(s.items)){const gd=state.gold;state=Object.assign(state,s);state.gold=Object.assign(gd,s.gold||{})}}catch(e){}}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){}}
 
 function render(){
   const v=state.view;
   document.querySelectorAll(".seg button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.cur===v));
-  const per={EGP:0,AED:0,USD:0};
-  state.items.forEach(i=>{if(!i.off)per[i.cur]+=conv(i.amt,i.cur,v)});
+  const per={EGP:0,AED:0,USD:0,GOLD:0};
+  state.items.forEach(i=>{if(!i.off)per[i.cur]+=val(i,v)});
   const nOn=state.items.filter(i=>!i.off).length;
   $("lbl").textContent=nOn<state.items.length?`Total savings · ${nOn} of ${state.items.length} included`:"Total savings";
-  const tot=per.EGP+per.AED+per.USD;
+  const tot=per.EGP+per.AED+per.USD+per.GOLD;
   $("total").innerHTML=esc(fmt(tot,v))+"<small>"+v+"</small>";
   $("bar").innerHTML=tot?CURS.map(c=>`<i style="width:${per[c]/tot*100}%;background:${COL[c]}"></i>`).join(""):"";
-  $("legend").innerHTML=tot?CURS.filter(c=>per[c]>0).map(c=>`<span style="--c:${COL[c]}">${c} ${Math.round(per[c]/tot*100)}%</span>`).join(""):"<span style='--c:transparent'>Add your first savings below</span>";
+  $("legend").innerHTML=tot?CURS.filter(c=>per[c]>0).map(c=>`<span style="--c:${COL[c]}">${c==="GOLD"?"Gold":c} ${Math.round(per[c]/tot*100)}%</span>`).join(""):"<span style='--c:transparent'>Add your first savings below</span>";
   $("list").innerHTML=state.items.length?state.items.map(i=>`<li class="row${i.off?" off":""}" data-id="${esc(i.id)}" tabindex="0" role="button">
     <label class="inc"><input type="checkbox" class="incb" ${i.off?"":"checked"} aria-label="Include ${esc(i.name)} in total"></label>
-    <div class="chip">${esc(i.cur)}</div>
-    <div><div class="name">${esc(i.name||"Savings")}</div>${i.cur!==v?`<div class="sub">≈ ${esc(fmt(conv(i.amt,i.cur,v),v))} ${v}</div>`:""}</div>
-    <div class="amt">${esc(fmt(i.amt,i.cur))}</div></li>`).join("")
-    :`<li class="empty">No savings yet. Tap “+ Add” to enter an amount in EGP, AED or USD.</li>`;
+    <div class="chip${i.cur==="GOLD"?" gold":""}">${i.cur==="GOLD"?esc((i.k||21)+"K"):esc(i.cur)}</div>
+    <div><div class="name">${esc(i.name||"Savings")}</div>${i.cur!==v?`<div class="sub">≈ ${i.cur==="GOLD"&&!p21()?"set gold price":esc(fmt(val(i,v),v))+" "+v}</div>`:""}</div>
+    <div class="amt">${i.cur==="GOLD"?esc(fmt(i.amt,"USD"))+" g":esc(fmt(i.amt,i.cur))}</div></li>`).join("")
+    :`<li class="empty">No savings yet. Tap “+ Add” to enter cash in EGP, AED or USD, or gold in grams.</li>`;
+  $("glive").checked=g().live;
+  const q=p21();
+  $("g21").value=q?q.toFixed(2):"";$("g21").disabled=g().live;
+  $("g24").value=q?(q*24/21).toFixed(2):"";$("g18").value=q?(q*18/21).toFixed(2):"";
+  const gn=$("gnote");
+  if(!g().live){gn.className="note";gn.textContent="Using your own 21K price. Enter today's shop price from Egypt; 24K and 18K are worked out from it. Workmanship (مصنعية) is not included."}
+  else if(goldErr&&!g().oz){gn.className="note err";gn.textContent="Couldn't get the gold price (offline?). Turn off live price to enter it yourself."}
+  else if(g().oz){gn.className="note";gn.textContent="Estimated from the world gold price ($"+fmt(g().oz,"USD")+"/oz, "+new Date(g().at).toLocaleDateString()+") × today's EGP rate. Egyptian shop prices can differ, so turn this off to enter the shop price instead."}
+  else{gn.className="note";gn.textContent="Getting gold price…"}
   $("live").checked=state.live;
   $("rAED").value=state.rates.AED; $("rEGP").value=state.rates.EGP;
   $("rAED").disabled=$("rEGP").disabled=state.live;
@@ -174,23 +203,35 @@ function render(){
   const n=$("rnote");
   if(!state.live){n.className="note";n.textContent="Using your own rates. Turn on live rates to update automatically."}
   else if(fetchErr){n.className="note err";n.textContent="Couldn't get live rates (offline?)."+(state.ratesAt?" Showing rates from "+new Date(state.ratesAt).toLocaleString()+".":"")}
-  else if(state.ratesAt){n.className="note";n.textContent="Live rates, updated "+new Date(state.ratesAt).toLocaleString()+"."}
+  else if(state.ratesAt){n.className="note";n.textContent="Live rates published "+new Date(state.ratesAt).toLocaleString()+" (the service updates once a day, at 2:00 AM Cairo time)."+(state.checkedAt?" Last checked "+new Date(state.checkedAt).toLocaleString()+".":"")}
   else{n.className="note";n.textContent="Getting live rates…"}
 }
 
-async function fetchRates(){
+async function fetchRates(manual){
   if(!state.live)return;
-  $("refresh").disabled=true;
+  $("refresh").disabled=true;$("refresh").textContent="Checking…";
+  const done=()=>{$("refresh").disabled=false;$("refresh").textContent="↻ Refresh"};
   for(const src of SOURCES){
-    try{const r=await src();if(r.AED>0&&r.EGP>0){state.rates.AED=+r.AED.toFixed(4);state.rates.EGP=+r.EGP.toFixed(4);state.ratesAt=r.at||Date.now();fetchErr=false;save();render();$("refresh").disabled=false;return}}catch(e){}
+    try{const r=await src();if(r.AED>0&&r.EGP>0){state.rates.AED=+r.AED.toFixed(4);state.rates.EGP=+r.EGP.toFixed(4);const prev=state.ratesAt;state.ratesAt=r.at||Date.now();state.checkedAt=Date.now();fetchErr=false;save();render();done();
+      if(manual)toast(state.ratesAt>prev?"Rates updated":"Checked just now — you already have today's rates");return}}catch(e){}
   }
-  fetchErr=true;render();$("refresh").disabled=false;
+  fetchErr=true;render();done();if(manual)toast("Couldn't reach the rate service — check your internet");
 }
 
+async function fetchGold(){
+  if(!g().live)return;
+  for(const u of GOLDSRC){
+    try{const j=await(await fetch(u,{cache:"no-store"})).json();const x=j.usd&&j.usd.xau;
+      if(x>0){g().oz=1/x;g().at=Date.parse(j.date)||Date.now();goldErr=false;save();render();return}}catch(e){}
+  }
+  goldErr=true;render();
+}
+
+function setType(){const gold=$("fCur").value==="GOLD";$("fKwrap").hidden=!gold;$("fAmtL").textContent=gold?"Grams":"Amount"}
 function openDlg(id){
   editId=id;const it=state.items.find(i=>i.id===id);
   $("dt").textContent=it?"Edit savings":"Add savings";
-  $("fName").value=it?it.name:"";$("fCur").value=it?it.cur:state.view;$("fAmt").value=it?it.amt:"";
+  $("fName").value=it?it.name:"";$("fCur").value=it?it.cur:state.view;$("fAmt").value=it?it.amt:"";$("fK").value=String(it&&it.k||21);setType();
   $("fDel").style.visibility=it?"visible":"hidden";
   $("dlg").showModal();setTimeout(()=>$(it?"fAmt":"fName").focus(),50);
 }
@@ -203,10 +244,14 @@ $("list").addEventListener("click",e=>{const r=e.target.closest(".row");if(!r)re
   openDlg(r.dataset.id)});
 $("list").addEventListener("keydown",e=>{if(e.target.classList.contains("incb"))return;const r=e.target.closest(".row");if(r&&(e.key==="Enter"||e.key===" ")){e.preventDefault();openDlg(r.dataset.id)}});
 $("fCancel").onclick=()=>$("dlg").close();
+$("fCur").onchange=setType;
+$("glive").onchange=e=>{const cur=p21();g().live=e.target.checked;if(!g().live&&!g().p21&&cur)g().p21=+cur.toFixed(2);save();render();fetchGold()};
+$("g21").addEventListener("change",e=>{const v=parseFloat(e.target.value);if(v>0){g().p21=v;save()}render()});
 $("frm").addEventListener("submit",e=>{
   e.preventDefault();
   const amt=parseFloat($("fAmt").value);if(!(amt>=0))return;
-  const rec={name:$("fName").value.trim()||"Savings",cur:$("fCur").value,amt};
+  const rec={name:$("fName").value.trim()||($("fCur").value==="GOLD"?"Gold":"Savings"),cur:$("fCur").value,amt};
+  if(rec.cur==="GOLD")rec.k=+$("fK").value;
   if(editId)Object.assign(state.items.find(i=>i.id===editId),rec);
   else state.items.push(Object.assign({id:Date.now().toString(36)+Math.random().toString(36).slice(2,6)},rec));
   $("dlg").close();save();render();
@@ -218,7 +263,7 @@ $("fDel").onclick=()=>{
 };
 $("undo").onclick=()=>{if(lastDeleted){state.items.splice(lastDeleted.idx,0,lastDeleted.item);lastDeleted=null;save();render()}$("toast").classList.remove("on")};
 $("live").onchange=e=>{state.live=e.target.checked;save();render();fetchRates()};
-$("refresh").onclick=()=>{if(!state.live){state.live=true;save()}fetchRates()};
+$("refresh").onclick=()=>{if(!state.live){state.live=true;save()}fetchRates(true);fetchGold()};
 ["rAED","rEGP"].forEach(id=>$(id).addEventListener("change",e=>{const v=parseFloat(e.target.value);if(v>0){state.rates[id.slice(1)]=v;save()}render()}));
 
 $("bCopy").onclick=async()=>{
@@ -231,13 +276,13 @@ $("rCancel").onclick=()=>$("rdlg").close();
 $("rfrm").addEventListener("submit",e=>{
   e.preventDefault();
   try{const s=JSON.parse($("rText").value);if(!Array.isArray(s.items))throw 0;
-    state.items=s.items.filter(i=>CURS.includes(i.cur)&&+i.amt>=0).map(i=>({id:String(i.id||Math.random().toString(36).slice(2)),name:String(i.name||"Savings").slice(0,40),cur:i.cur,amt:+i.amt,off:!!i.off}));
+    state.items=s.items.filter(i=>CURS.includes(i.cur)&&+i.amt>=0).map(i=>{const o={id:String(i.id||Math.random().toString(36).slice(2)),name:String(i.name||"Savings").slice(0,40),cur:i.cur,amt:+i.amt,off:!!i.off};if(i.cur==="GOLD")o.k=KS.includes(+i.k)?+i.k:21;return o});
     save();render();$("rdlg").close();toast("Backup restored")}
   catch(err){toast("That doesn't look like a valid backup")}
 });
 
-load();render();fetchRates();
-document.addEventListener("visibilitychange",()=>{if(!document.hidden&&Date.now()-state.ratesAt>3600e3)fetchRates()});
+load();render();fetchRates();fetchGold();
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&Date.now()-(state.checkedAt||0)>3600e3){fetchRates();fetchGold()}});
 if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js").catch(()=>{});
 }
 </script>
