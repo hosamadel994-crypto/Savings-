@@ -88,13 +88,17 @@ form label{display:grid;gap:6px;font-size:14px;color:var(--mute)}
 
   <section class="sec">
     <div class="head"><h2>Gold price in Egypt</h2></div>
-    <label class="switch"><input type="checkbox" id="glive"> Use live price (world gold price × EGP rate)</label>
+    <div class="rates"><label for="gsrc">Price source<select id="gsrc">
+      <option value="eg">Egypt market (live)</option>
+      <option value="world">World price estimate</option>
+      <option value="manual">My own price</option></select></label></div>
     <div class="rates">
       <label for="g21">21K per gram (EGP)<input id="g21" type="number" inputmode="decimal" step="any" min="0"></label>
       <label for="g24">24K per gram (EGP)<input id="g24" type="number" disabled></label>
       <label for="g18">18K per gram (EGP)<input id="g18" type="number" disabled></label>
     </div>
     <p class="note" id="gnote"></p>
+    <p class="note" id="gcredit" hidden>Egypt prices from <a href="https://getdaleelak.com" target="_blank" rel="noopener" style="color:var(--teal2)">Daleelak</a>. Prices are indicative, not financial advice.</p>
   </section>
 
   <section class="sec">
@@ -155,7 +159,7 @@ const SOURCES=[
   async()=>{const r=await fetch("https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/usd.json",{cache:"no-store"});const j=await r.json();
     return{AED:j.usd.aed,EGP:j.usd.egp,at:Date.parse(j.date)}}
 ];
-let state={items:[],rates:{USD:1,AED:3.6725,EGP:50},view:"EGP",live:true,ratesAt:0,gold:{live:true,oz:0,at:0,p21:0}};
+let state={items:[],rates:{USD:1,AED:3.6725,EGP:50},view:"EGP",live:true,ratesAt:0,gold:{src:"eg",oz:0,at:0,p21:0,eg21:0,eg21s:0,eg24:0,egAt:0}};
 let goldErr=false;
 let editId=null,lastDeleted=null,tTimer=null,fetchErr=false;
 const $=id=>document.getElementById(id);
@@ -163,11 +167,12 @@ const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"
 const fmt=(n,c)=>new Intl.NumberFormat("en-US",{maximumFractionDigits:c==="EGP"?0:2}).format(n);
 const conv=(a,f,t)=>a/state.rates[f]*state.rates[t];
 const g=()=>state.gold;
-function p21(){return g().live?(g().oz?g().oz/OZ*21/24*state.rates.EGP:0):(g().p21||0)}
-const gp=k=>p21()*k/21;
+const world21=()=>g().oz?g().oz/OZ*21/24*state.rates.EGP:0;
+function p21(){const s=g().src;if(s==="manual")return g().p21||0;if(s==="eg"&&g().eg21)return g().eg21;return world21()}
+const gp=k=>(k===24&&g().src==="eg"&&g().eg21&&g().eg24)?g().eg24:p21()*k/21;
 const val=(i,v)=>i.cur==="GOLD"?conv(i.amt*gp(i.k||21),"EGP",v):conv(i.amt,i.cur,v);
 
-function load(){try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&Array.isArray(s.items)){const gd=state.gold;state=Object.assign(state,s);state.gold=Object.assign(gd,s.gold||{})}}catch(e){}}
+function load(){try{const s=JSON.parse(localStorage.getItem(KEY));if(s&&Array.isArray(s.items)){const gd=state.gold;state=Object.assign(state,s);state.gold=Object.assign(gd,s.gold||{});if(!state.gold.src)state.gold.src=state.gold.live===false?"manual":"eg";delete state.gold.live}}catch(e){}}
 function save(){try{localStorage.setItem(KEY,JSON.stringify(state))}catch(e){}}
 
 function render(){
@@ -187,15 +192,17 @@ function render(){
     <div><div class="name">${esc(i.name||"Savings")}</div>${i.cur!==v?`<div class="sub">≈ ${i.cur==="GOLD"&&!p21()?"set gold price":esc(fmt(val(i,v),v))+" "+v}</div>`:""}</div>
     <div class="amt">${i.cur==="GOLD"?esc(fmt(i.amt,"USD"))+" g":esc(fmt(i.amt,i.cur))}</div></li>`).join("")
     :`<li class="empty">No savings yet. Tap “+ Add” to enter cash in EGP, AED or USD, or gold in grams.</li>`;
-  $("glive").checked=g().live;
+  const src=g().src;$("gsrc").value=src;$("gcredit").hidden=src!=="eg";
   const q=p21();
-  $("g21").value=q?q.toFixed(2):"";$("g21").disabled=g().live;
-  $("g24").value=q?(q*24/21).toFixed(2):"";$("g18").value=q?(q*18/21).toFixed(2):"";
-  const gn=$("gnote");
-  if(!g().live){gn.className="note";gn.textContent="Using your own 21K price. Enter today's shop price from Egypt; 24K and 18K are worked out from it. Workmanship (مصنعية) is not included."}
-  else if(goldErr&&!g().oz){gn.className="note err";gn.textContent="Couldn't get the gold price (offline?). Turn off live price to enter it yourself."}
-  else if(g().oz){gn.className="note";gn.textContent="Estimated from the world gold price ($"+fmt(g().oz,"USD")+"/oz, "+new Date(g().at).toLocaleDateString()+") × today's EGP rate. Egyptian shop prices can differ, so turn this off to enter the shop price instead."}
-  else{gn.className="note";gn.textContent="Getting gold price…"}
+  $("g21").value=q?q.toFixed(2):"";$("g21").disabled=src!=="manual";
+  $("g24").value=q?gp(24).toFixed(2):"";$("g18").value=q?gp(18).toFixed(2):"";
+  const gn=$("gnote"),dt=t=>new Date(t).toLocaleString();
+  gn.className="note";
+  if(src==="manual")gn.textContent="Using your own 21K price. Enter today's shop price; 24K and 18K are worked out from it. Workmanship (مصنعية) is not included.";
+  else if(src==="eg"&&g().eg21)gn.textContent="Valued at what Egyptian dealers pay when you sell"+(g().eg21s?" (they sell 21K at "+fmt(g().eg21s,"EGP")+" EGP)":"")+". Updated "+dt(g().egAt)+". Workmanship not included.";
+  else if(src==="eg"&&goldErr){gn.className="note err";gn.textContent="Couldn't get Egypt market prices right now"+(world21()?", so showing the world price estimate instead.":". Choose My own price to enter it yourself.")}
+  else if(src==="world"&&g().oz)gn.textContent="Estimated from the world gold price ($"+fmt(g().oz,"USD")+"/oz, "+new Date(g().at).toLocaleDateString()+") × today's EGP rate. Egyptian shop prices can differ.";
+  else gn.textContent="Getting gold price…";
   $("live").checked=state.live;
   $("rAED").value=state.rates.AED; $("rEGP").value=state.rates.EGP;
   $("rAED").disabled=$("rEGP").disabled=state.live;
@@ -218,13 +225,24 @@ async function fetchRates(manual){
   fetchErr=true;render();done();if(manual)toast("Couldn't reach the rate service — check your internet");
 }
 
+async function fetchEgypt(){
+  try{const j=await(await fetch("https://getdaleelak.com/api/v1/feed.json",{cache:"no-store"})).json();
+    const find=k=>(j.assets||[]).find(a=>a.slug==="gold-"+k||String(a.id||"").toUpperCase().includes(k.toUpperCase()));
+    const pick=a=>{if(!a||!a.directions)return null;const b=a.directions.buy&&a.directions.buy.best&&+a.directions.buy.best.value,se=a.directions.sell&&a.directions.sell.best&&+a.directions.sell.best.value;return{b,se,at:Date.parse(a.observedAt||j.generatedAt)||Date.now()}};
+    const a21=pick(find("21k")),a24=pick(find("24k")),ok=v=>v>500&&v<100000;
+    const v21=a21&&(ok(a21.b)?a21.b:ok(a21.se)?a21.se:0);
+    if(!v21)throw 0;
+    g().eg21=v21;g().eg21s=ok(a21.se)?a21.se:0;g().eg24=a24&&(ok(a24.b)?a24.b:ok(a24.se)?a24.se:0)||0;g().egAt=a21.at;
+    return true}catch(e){return false}
+}
 async function fetchGold(){
-  if(!g().live)return;
+  if(g().src==="manual")return;
+  if(g().src==="eg"){const ok=await fetchEgypt();goldErr=!ok;save();render();if(ok)return}
   for(const u of GOLDSRC){
     try{const j=await(await fetch(u,{cache:"no-store"})).json();const x=j.usd&&j.usd.xau;
-      if(x>0){g().oz=1/x;g().at=Date.parse(j.date)||Date.now();goldErr=false;save();render();return}}catch(e){}
+      if(x>0){g().oz=1/x;g().at=Date.parse(j.date)||Date.now();if(g().src==="world")goldErr=false;save();render();return}}catch(e){}
   }
-  goldErr=true;render();
+  if(g().src==="world")goldErr=true;render();
 }
 
 function setType(){const gold=$("fCur").value==="GOLD";$("fKwrap").hidden=!gold;$("fAmtL").textContent=gold?"Grams":"Amount"}
@@ -245,7 +263,7 @@ $("list").addEventListener("click",e=>{const r=e.target.closest(".row");if(!r)re
 $("list").addEventListener("keydown",e=>{if(e.target.classList.contains("incb"))return;const r=e.target.closest(".row");if(r&&(e.key==="Enter"||e.key===" ")){e.preventDefault();openDlg(r.dataset.id)}});
 $("fCancel").onclick=()=>$("dlg").close();
 $("fCur").onchange=setType;
-$("glive").onchange=e=>{const cur=p21();g().live=e.target.checked;if(!g().live&&!g().p21&&cur)g().p21=+cur.toFixed(2);save();render();fetchGold()};
+$("gsrc").onchange=e=>{const cur=p21();g().src=e.target.value;if(g().src==="manual"&&!g().p21&&cur)g().p21=+cur.toFixed(2);goldErr=false;save();render();fetchGold()};
 $("g21").addEventListener("change",e=>{const v=parseFloat(e.target.value);if(v>0){g().p21=v;save()}render()});
 $("frm").addEventListener("submit",e=>{
   e.preventDefault();
